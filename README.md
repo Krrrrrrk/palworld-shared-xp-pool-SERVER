@@ -17,7 +17,7 @@ This fork of [JonasSeifried’s Shared XP Pool](https://github.com/JonasSeifried
 
 **Back up the world first.** Removing the mod stops future grants. It cannot undo XP already saved. Use just one installation route and disable the original Shared XP Pool and any other XP synchronizer. Leave [UE4SS](https://steamcommunity.com/sharedfiles/filedetails/?id=3625223587) enabled.
 
-1. **Direct review** — Under **Mods → Upload a mod ZIP**, submit `SharedXPPoolServer-1.0.0-HostForge.zip` intact. If approved, upload the identical file again, enable it and restart. This ZIP contains a single UE4SS mod folder. Approval and archive recognition are up to HostForge.
+1. **Direct review** — Under **Mods → Upload a mod ZIP**, submit `SharedXPPoolServer-1.0.1-HostForge.zip` intact. If approved, upload the identical file again, enable it and restart. This ZIP contains a single UE4SS mod folder. Approval and archive recognition are up to HostForge.
 2. **Workshop** — Once published, add the new server item by its own ID and restart. The original item 3804953411 does not point to this fork. The Workshop ZIP is the uploader payload. See [publishing](mod/PUBLISHING.md).
 
 HostForge documents both routes in its [mod guide](https://www.hostforge.pro/wiki/palworld/server-mods). The Workshop package declares `UE4SSExperimentalPW` and a server-only Lua install rule. PalSchema is not required for this mod.
@@ -43,4 +43,4 @@ The second command checks both archives and tests the extracted Workshop scripts
 
 [server/](server/) holds dedicated settings and startup code. The build takes the player, scheduler and pool modules from [mod/SharedXPPool/Scripts/](mod/SharedXPPool/Scripts/). The original co-op entry point and [offline save editor](save-editor/) remain for reference and are excluded from both packages.
 
-[MIT license](LICENSE) · Original code and artwork by JonasSeifried. Dedicated server fork by Krrrrrrk.
+[MIT license](LICENSE) · Original code and artwork by JonasSeifried. Dedicated server fork and [Workshop thumbnail](server/thumbnail.png) by Krrrrrrk.

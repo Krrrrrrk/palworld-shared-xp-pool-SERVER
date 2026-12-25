@@ -45,7 +45,7 @@ def build(out, version=None):
     write_zip(workshop, {
         **files,
         "Info.json": (json.dumps(info, indent=2) + "\n").encode(),
-        "thumbnail.png": (ROOT / "mod" / "thumbnail-512.png").read_bytes(),
+        info["Thumbnail"]: (SERVER / "thumbnail.png").read_bytes(),
     })
     # Single UE4SS layout for HostForge's reviewed, non-Workshop ZIP channel.
     prefix = f"Mods/NativeMods/UE4SS/Mods/{PACKAGE}/"

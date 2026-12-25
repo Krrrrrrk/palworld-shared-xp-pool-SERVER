@@ -20,7 +20,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert set(h.namelist()) == {prefix + name for name in scripts | {"enabled.txt"}}
         assert info["InstallRule"][0]["IsServer"] is True
         assert info["Dependencies"] == ["UE4SSExperimentalPW"]
-        assert w.read(info["Thumbnail"]).startswith(b"\x89PNG")
+        preview = w.read(info["Thumbnail"])
+        assert preview == (ROOT / "server" / "thumbnail.png").read_bytes()
+        assert preview.startswith(b"\x89PNG\r\n\x1a\n") and len(preview) < 1024 * 1024
+        assert preview[16:24] == (512).to_bytes(4, "big") * 2
         assert w.read("Scripts/LICENSE.txt") == (ROOT / "LICENSE").read_bytes()
         assert all(w.read(name) == h.read(prefix + name) for name in scripts)
         w.extractall(out)
