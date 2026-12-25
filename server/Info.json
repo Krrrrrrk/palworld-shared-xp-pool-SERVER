@@ -1,0 +1,18 @@
+{
+  "ModName": "(SERVER) Shared XP Pool",
+  "PackageName": "SharedXPPoolServer",
+  "Thumbnail": "thumbnail.png",
+  "Version": "1.0.0",
+  "DebugMode": false,
+  "MinRevision": 0,
+  "Author": "Krrrrrrk (dedicated fork), JonasSeifried (original)",
+  "Dependencies": ["UE4SSExperimentalPW"],
+  "Tags": ["UE4SS", "Gameplay"],
+  "InstallRule": [
+    {
+      "Type": "Lua",
+      "IsServer": true,
+      "Targets": ["./Scripts"]
+    }
+  ]
+}

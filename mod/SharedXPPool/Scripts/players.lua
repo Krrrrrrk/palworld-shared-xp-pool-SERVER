@@ -14,13 +14,14 @@
 -- the player controller. It ships with UE4SS and is maintained alongside it.
 
 local players = {}
+local dedicated = require("config").dedicated
 
 local UEHelpers = nil
 do
     local ok, helpers = pcall(require, "UEHelpers")
     if ok then
         UEHelpers = helpers
-    else
+    elseif not dedicated then
         print("[SharedXPPool] could not load UEHelpers: " .. tostring(helpers) .. "\n")
     end
 end
@@ -39,6 +40,7 @@ local game_state = nil
 -- PalExpDatabase, found the same expensive way and remembered the same way.
 -- Declared here so a map load can forget it along with the game state.
 local database = nil
+local precise_works = nil
 
 -- Scans that find nothing -- the menu before a world exists, a load screen, a
 -- database not spawned yet -- back off rather than retrying every tick: each
@@ -86,7 +88,9 @@ end
 -- Both hooks run on the game thread, and both are optional: a build without
 -- them still works through the scan.
 pcall(RegisterLoadMapPreHook, function()
-    game_state, database = nil, nil
+    game_state, database, precise_works = nil, nil, nil
+    scan_found(state_scans)
+    scan_found(database_scans)
     loading_until = os.time() + LOADING_TIMEOUT_S
 end)
 
@@ -99,19 +103,36 @@ pcall(RegisterInitGameStatePostHook, function(context)
     end
 end)
 
+-- Late startup can miss InitGameState. A dedicated server has a game
+-- instance even when there is no local player controller. Resolve the
+-- instance's current world, never an arbitrary World from a global scan.
+local function server_state()
+    local instance = FindFirstOf("GameInstance")
+    if not valid(instance) then return nil end
+    local world = instance:GetWorld()
+    if valid(world) then return world.GameState end
+end
+
 local function current_game_state()
     if loading() then return nil end
     if valid(game_state) then return game_state end
     game_state = nil
 
-    if not UEHelpers or not may_scan(state_scans) then return nil end
-    local ok, state = pcall(UEHelpers.GetGameStateBase)
+    if not may_scan(state_scans) then return nil end
+    local ok, state
+    if dedicated then ok, state = pcall(server_state) end
+    if not (ok and valid(state)) and UEHelpers then
+        ok, state = pcall(UEHelpers.GetGameStateBase)
+    end
     if ok and valid(state) then
         game_state = state
         scan_found(state_scans)
         return state
     end
     scan_failed(state_scans)
+    if dedicated and state_scans.failures == 1 then
+        print("[SharedXPPoolServer] waiting for GameState, will retry automatically\n")
+    end
     return nil
 end
 
@@ -281,6 +302,11 @@ function players.key(character)
     if state then
         local ok, text = pcall(function()
             local uid = state.PlayerUId
+            -- An uninitialized player ID can be shared by several loading pawns.
+            if dedicated and (not (uid.A and uid.B and uid.C and uid.D)
+                or (uid.A == 0 and uid.B == 0 and uid.C == 0 and uid.D == 0)) then
+                return nil
+            end
             -- The four words come back as signed integers, so a high bit set
             -- prints as FFFFFFFFD0686E06 rather than D0686E06. Mask to 32 bits
             -- to get the form the save files use.
@@ -291,6 +317,9 @@ function players.key(character)
         if ok and text then return text end
     end
 
+    -- On a long-running server a recycled address must not inherit another
+    -- player's XP history. Wait for the replicated ID instead.
+    if dedicated then return nil end
     local addressed, address = pcall(function() return character:GetAddress() end)
     if addressed and address then return tostring(address) end
     return nil
@@ -334,9 +363,6 @@ end
 -- toward the highest total, so a payout that also raises a bystander moves the
 -- top every time it is approached. The sphere-based alternative leaks by
 -- design and is not used; if this call fails, the mod shares nothing.
-
--- nil until the list-based call has been tried, then true or false for good.
-local precise_works = nil
 
 local function exp_database()
     if valid(database) then return database end

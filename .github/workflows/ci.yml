@@ -19,7 +19,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y lua5.4
 
       - name: Run the suite
-        run: lua5.4 mod/tests/test_pool.lua
+        run: |
+          lua5.4 mod/tests/test_pool.lua
+          python3 tools/test_server.py
 
   save-editor:
     name: save editor (python)

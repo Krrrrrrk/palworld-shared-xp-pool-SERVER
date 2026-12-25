@@ -60,6 +60,7 @@ local JOIN_SETTLE_TICKS = math.max(2,
 
 local running, paused, refused = false, false, false
 local last_unreadable = 0
+local last_count = nil
 local world = nil
 
 -- Everything above is true of one loaded world and nothing else.
@@ -118,17 +119,23 @@ end
 -- otherwise ignored -- they neither set the top nor receive anything.
 local function read(connected)
     local seen, unreadable = {}, 0
-    local present = {}
-
-    for _, character in ipairs(connected) do
+    -- During reconnect two pawns can briefly have the same ID. Neither
+    -- should set the target, advance the timer twice or receive a double grant.
+    local present, keys, counts = {}, {}, {}
+    for i, character in ipairs(connected) do
         local key = players.key(character)
-        local total = key and players.exp(character) or nil
+        keys[i] = key
+        if key then counts[key] = (counts[key] or 0) + 1 end
+    end
+
+    for i, character in ipairs(connected) do
+        local key = keys[i]
+        local total = key and counts[key] == 1 and players.exp(character) or nil
         local trusted = false
-        if key then present[key] = true end
 
         if not total then
             unreadable = unreadable + 1
-        elseif total > MAX_CREDIBLE_EXP then
+        elseif total < 0 or total ~= math.floor(total) or total > MAX_CREDIBLE_EXP then
             refuse(character, key, string.format(
                 "read %s xp, past anything the game can produce", tostring(total)))
         elseif last_seen[key] and total < last_seen[key] then
@@ -136,12 +143,14 @@ local function read(connected)
                 "read %s xp, below the %s seen before -- XP does not go down",
                 tostring(total), tostring(last_seen[key])))
         else
+            present[key] = true
             -- Not until the reading has held for a while: see JOIN_SETTLE_TICKS.
             -- Held means unchanged. A placeholder that is replaced by the real
             -- total starts the wait again rather than being trusted because it
             -- happened to last long enough.
-            local n = (sightings[key] or 0) + 1
-            if n <= JOIN_SETTLE_TICKS and last_seen[key] ~= total then n = 1 end
+            local previous = sightings[key] or 0
+            local n = previous + 1
+            if previous <= JOIN_SETTLE_TICKS and last_seen[key] ~= total then n = 1 end
             sightings[key] = n
             if n == 1 and config.verbose then
                 print(string.format(
@@ -269,7 +278,14 @@ local function tick()
     end
 
     local connected = players.connected()
-    if #connected == 0 then return end
+    if config.dedicated and #connected ~= last_count then
+        last_count = #connected
+        print(string.format("[SharedXPPoolServer] %d player(s) in play\n", last_count))
+    end
+    if #connected == 0 then
+        sightings = {}
+        return
+    end
 
     -- Alone, there is nobody to share with, and the most common way to play is
     -- a host on their own. Reading them every second anyway is game-object

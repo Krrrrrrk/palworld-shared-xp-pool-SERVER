@@ -1,3 +1,5 @@
+> **Dedicated server fork** — Use the [server setup and builds](../README.md). The co-op install and keyboard instructions below apply only to the upstream client entry point.
+
 # Shared XP Pool
 
 **Everyone in your world stays at the same level.**

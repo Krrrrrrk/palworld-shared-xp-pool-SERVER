@@ -1,6 +1,6 @@
 name: release
 
-# Tag a commit and the zip that goes on Nexus is built from it:
+# Tag a commit and the dedicated package is built from it:
 #
 #   git tag v1.0.0 && git push origin v1.0.0
 #
@@ -28,7 +28,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y lua5.4
 
       - name: Run the suite
-        run: lua5.4 mod/tests/test_pool.lua
+        run: |
+          lua5.4 mod/tests/test_pool.lua
+          python3 tools/test_server.py
 
       # On a tag that is the tag; on a manual run GITHUB_REF_NAME is the branch,
       # so the version has to be given.
@@ -50,12 +52,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/build_release.py "$VERSION"
-          echo "manual=dist/SharedXPPool-$VERSION.zip" >> "$GITHUB_OUTPUT"
-          echo "workshop=dist/SharedXPPool-$VERSION-workshop.zip" >> "$GITHUB_OUTPUT"
+          echo "host=dist/SharedXPPoolServer-$VERSION-HostForge.zip" >> "$GITHUB_OUTPUT"
+          echo "workshop=dist/SharedXPPoolServer-$VERSION-Workshop.zip" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: SharedXPPool-${{ steps.version.outputs.value }}
+          name: SharedXPPoolServer-${{ steps.version.outputs.value }}
           path: dist/*.zip
 
       # Only a tag publishes. A manual run is for checking the archive before
@@ -75,15 +77,13 @@ jobs:
           # printf rather than a heredoc: this is a YAML block scalar, so every
           # line is indented, and an indented heredoc terminator never matches.
           printf '%s\n' \
-            'Install on the **host** only, and you need UE4SS.' \
+            'Dedicated server only. Requires UE4SS. Back up the world before testing.' \
             '' \
-            'Extract `SharedXPPool-*.zip` over your Palworld folder -- the one with `Pal\` in it. It carries the mod once for each folder a UE4SS build reads mods from, so it works whether UE4SS came from the Steam Workshop or from Okaetsu'"'"'s GitHub release. `INSTALL.txt` inside has the rest.' \
-            '' \
-            '`SharedXPPool-*-workshop.zip` is the Steam Workshop payload, for the Palworld Mod Uploader. Not for players.' \
+            'Use the HostForge ZIP for review, or the Workshop ZIP with Palworld Mod Uploader. Install only one copy.' \
             > release-notes.md
 
           gh release create "$GITHUB_REF_NAME" $prerelease \
-            "${{ steps.build.outputs.manual }}" \
+            "${{ steps.build.outputs.host }}" \
             "${{ steps.build.outputs.workshop }}" \
             --title "$GITHUB_REF_NAME" \
             --notes-file release-notes.md \
