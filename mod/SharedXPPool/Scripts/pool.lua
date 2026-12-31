@@ -20,10 +20,8 @@ local later = require("later")
 
 local pool = {}
 
--- No real player is anywhere near this. The datamined curve puts level 100 at
--- 382 million, and this build's CharacterMaxLevel reads 80, which is 46
--- million; a total in the billions is a marshalling artefact, not somebody who
--- has been playing.
+-- Beyond 80's default player cap is 953,216,111. This ceiling alone
+-- cannot separate Pal and player XP, so validate the actor and level too.
 --
 -- It is the half the "XP does not go down" rule was missing, and the worse
 -- half: a bad reading that is too small costs one player one payout, while a
@@ -106,9 +104,8 @@ local function refuse(character, key, why)
             players.name(character), why))
     elseif n == PERSISTENT_REFUSALS then
         print(string.format(
-            "[SharedXPPool] %s has now been refused %d times running and is being"
-            .. " left out. If you loaded a different world without restarting the"
-            .. " game, restart it\n",
+            "[SharedXPPool] %s skipped %d checks in a row. Will retry automatically."
+            .. " If this persists, check the first warning and server XP curve.\n",
             players.name(character), n))
     end
 end
@@ -132,16 +129,23 @@ local function read(connected)
         local key = keys[i]
         local total = key and counts[key] == 1 and players.exp(character) or nil
         local trusted = false
+        local reason
+        if total then
+            if total < 0 or total ~= math.floor(total) or total > MAX_CREDIBLE_EXP then
+                reason = "out-of-range XP " .. tostring(total)
+            elseif last_seen[key] and total < last_seen[key] then
+                reason = string.format("read %s xp, below the %s seen before",
+                    tostring(total), tostring(last_seen[key]))
+            else
+                local verified, why = players.level_check(character, total)
+                if not verified then reason = why or "unverified player XP" end
+            end
+        end
 
         if not total then
             unreadable = unreadable + 1
-        elseif total < 0 or total ~= math.floor(total) or total > MAX_CREDIBLE_EXP then
-            refuse(character, key, string.format(
-                "read %s xp, past anything the game can produce", tostring(total)))
-        elseif last_seen[key] and total < last_seen[key] then
-            refuse(character, key, string.format(
-                "read %s xp, below the %s seen before -- XP does not go down",
-                tostring(total), tostring(last_seen[key])))
+        elseif reason then
+            refuse(character, key, reason)
         else
             present[key] = true
             -- Not until the reading has held for a while: see JOIN_SETTLE_TICKS.
@@ -164,7 +168,7 @@ local function read(connected)
         end
 
         seen[#seen + 1] = {
-            key = key, character = character, total = total, trusted = trusted,
+            key = key, character = character, total = total, trusted = trusted, rejected = reason,
         }
     end
 
@@ -251,14 +255,21 @@ local function step(gap, rate)
     return owed
 end
 
+local last_report
 local function report(seen)
     local parts = {}
     for _, p in ipairs(seen) do
+        local status = p.trusted and "verified" or "settling"
+        if p.rejected or not p.total then status = "rejected" end
         parts[#parts + 1] = players.name(p.character)
-            .. " " .. (p.total and tostring(p.total) or "?")
-            .. (p.trusted and "" or " (new)")
+            .. " level=" .. tostring(players.level(p.character) or "?")
+            .. " xp=" .. tostring(p.total or "?") .. " " .. status
     end
-    print("[SharedXPPool] watch  " .. table.concat(parts, "  ") .. "\n")
+    local line = table.concat(parts, "  ")
+    if line ~= last_report then
+        print("[SharedXPPool] watch  " .. line .. "\n")
+        last_report = line
+    end
 end
 
 local function tick()
@@ -283,6 +294,7 @@ local function tick()
         print(string.format("[SharedXPPoolServer] %d player(s) in play\n", last_count))
     end
     if #connected == 0 then
+        last_report = nil
         sightings = {}
         return
     end
@@ -309,7 +321,7 @@ local function tick()
     last_unreadable = unreadable
 
     if config.watch_totals then report(seen) end
-    if paused then return end
+    if paused or config.audit_only then return end
 
     -- After the pause check: nothing is being paid while paused, so a payout
     -- still waiting to be seen landing should not run out of patience there.
@@ -337,19 +349,19 @@ local function tick()
         local gap = (p.trusted and not stuck(p.key)) and (top - p.total) or 0
         if gap > 0 then
             local owed = step(gap, rate)
-            if players.grant(p.character, owed) then
+            if players.grant(p.character, owed, p.key) then
                 watch_landing(p)
                 paid, given = paid + 1, given + owed
-                if config.verbose then
-                    print(string.format("[SharedXPPool] %s is %s behind -> paid %s\n",
-                        players.name(p.character), tostring(gap), tostring(owed)))
+                if config.verbose or owed >= 100000 then
+                    print(string.format("[SharedXPPool] recipient=%s before=%s target=%s requested=%s\n",
+                        players.name(p.character), tostring(p.total), tostring(top), tostring(owed)))
                 end
             end
         end
     end
 
     if paid > 0 and not config.verbose then
-        print(string.format("[SharedXPPool] levelled up %d player(s) by %s xp\n",
+        print(string.format("[SharedXPPool] %d player(s), %s total xp requested\n",
             paid, tostring(given)))
     end
 end
@@ -411,8 +423,8 @@ function pool.start()
     end
     running = true
     if not schedule() then return false end
-    print(string.format("[SharedXPPool] sharing active, checking every %d ms\n",
-        config.poll_interval_ms))
+    print(string.format("[SharedXPPool] %s, checking every %d ms\n",
+        config.audit_only and "audit active" or "sharing active", config.poll_interval_ms))
     return true
 end
 

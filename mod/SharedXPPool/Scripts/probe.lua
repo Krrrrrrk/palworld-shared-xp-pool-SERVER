@@ -168,7 +168,7 @@ function probe.test_grant(which)
     local target = list[which]
 
     log("paying " .. players.name(target) .. " " .. tostring(amount) .. " xp")
-    local ok = players.grant(target, amount)
+    local ok = players.grant(target, amount, players.key(target))
     log("call returned: " .. tostring(ok)
         .. "  (route: " .. tostring(players.precise_payout()) .. ")")
 

@@ -94,11 +94,8 @@ alt-tabbing out to edit files. Nothing accumulates while it is paused.
 One rule, re-asserted every second: **read everybody's XP total, find the
 highest, move everyone else toward it.**
 
-That is the whole thing. Catching a returning player up and sharing during play
-are the same operation, so there is no login hook and no catch-up mode. It
-cannot loop, because every payout moves people toward a fixed point and a tick
-where everybody is level pays nothing. A failed reading costs one tick, because
-nothing is carried between ticks.
+The same check handles returning players and everyone already playing.
+Once everyone's caught up, there's nothing left to pay.
 
 Three things the rule needs:
 
@@ -110,16 +107,13 @@ top every time it was approached and make the mod chase it forever. A payout
 whose result cannot be *read back* is not the same thing as one that failed, and
 is not treated as one: it is checked again next time.
 
-**A guard against a reading the game could not have produced.** XP never
-decreases in Palworld, so a reading below that player's previous one is wrong by
-definition; and no real total is in the billions, so one that is has been
-mangled on its way out of the engine. Both are refused, and a refused reading
-never becomes the new baseline -- otherwise the same bad reading is believed one
-tick later and the player is paid the whole pool on top of what they already
-have. Nobody is paid, or sets the top, until their reading has held for about
-ten seconds: a player who has just joined can read a placeholder until their
-save finishes loading. Baselines belong to the loaded world and are dropped when a
-different one is loaded.
+**A valid player and XP total.** A mount can take over as the controlled
+character. The pool checks the player class and owner before reading XP,
+then compares the character's level with the game's player XP curve.
+It skips totals that disagree, go backwards or exceed a billion.
+Rejected readings never set the baseline. After a join or a skipped reading,
+XP needs to hold steady for about ten seconds before that player can lead
+or receive XP. Loading a different world clears the previous baselines.
 
 **Evidence that payouts are landing.** After paying somebody, the next reading
 has to show their total moving. Three payouts without it -- a recipient the game
@@ -137,8 +131,8 @@ a level -- it adds XP and the game does the rest.
 lua mod/tests/test_pool.lua
 ```
 
-Thirty-eight tests against a stubbed UE4SS, which is the whole suite -- no game
-and no second player needed. The ones worth having:
+These tests use simulated UE4SS objects. Run `python tools/test_server.py` from
+the repo root to check the dedicated packages and mount handling too.
 
 - everybody is brought up to the highest total, and nobody is lowered
 - it settles after one gap and stays settled
@@ -153,10 +147,8 @@ and no second player needed. The ones worth having:
 - paying somebody whose total never moves stops, and resumes when it moves
 - loading a different world forgets the last one's baselines
 - nothing is shared if the precise payout does not work
-- nothing on the read path calls `StaticFindObject`
+- the read path caches the player class and leaves PalUtility alone
 - the shipped config arms nothing that changes a world on its own
-
-Each was checked by breaking the code it defends and watching it go red.
 
 To test in game, set `config.debug_keys = true` -- these keys are not bound in a
 normal session because two of them inject XP and one of them walks reflected
@@ -168,8 +160,8 @@ function parameters, which hard-crashed the game twice during discovery.
 | **F8** / **F6** | pay player 1 / player 2 `config.test_grant_amount` XP |
 | **F9** | dump the exp API's function signatures |
 
-`config.watch_totals = true` logs everybody's total once a second whether or not
-anything is paid. Pause first, or the mod's own payouts are in the readings.
+`config.watch_totals = true` logs changes to player levels, XP and verification
+status. Pause first to exclude the mod's own payouts from the readings.
 
 ## Layout
 

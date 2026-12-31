@@ -3,7 +3,9 @@ Split up to build, catch Pals and explore. Everyone online catches up to the pla
 
 [b]Server only.[/b] Requires UE4SS Experimental (Palworld) on the Windows dedicated server. Joining players need no additional mods for this feature. Disable other copies of Shared XP Pool before enabling this one.
 
-Back up your world before testing. With two or more players in play, allow about ten seconds of unchanged XP after joining. The pool closes 25% of the remaining gap each second, capped at the leader's total. No offline payout, no combined XP multiplier and no hotkeys. Party Pals may also gain XP.
+[b]1.0.2 fixes a mount issue.[/b] A Pal's XP could get mistaken for its rider's. If the game switches control to a mount, sharing pauses for that rider until they're back on foot and their XP settles. The pool also checks player levels against the server's XP curve.
+
+Back up your world and check player levels before updating. This fix can't undo XP that has already been saved. With two or more eligible players, allow about ten seconds of unchanged XP after joining. The pool requests 25% of the remaining gap each second. No offline payout, no combined XP multiplier and no hotkeys. Party Pals may also gain XP.
 
 [b]Test status[/b] The packaged scripts have passed simulated server tests. Live server testing is pending.
 

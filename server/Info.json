@@ -2,7 +2,7 @@
   "ModName": "(SERVER) Shared XP Pool",
   "PackageName": "SharedXPPoolServer",
   "Thumbnail": "thumbnail.png",
-  "Version": "1.0.1",
+  "Version": "1.0.2",
   "DebugMode": false,
   "MinRevision": 0,
   "Author": "Krrrrrrk (dedicated fork), JonasSeifried (original)",

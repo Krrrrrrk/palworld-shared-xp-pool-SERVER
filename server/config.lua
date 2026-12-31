@@ -5,4 +5,5 @@ return {
     poll_interval_ms = 1000,
     verbose = false,
     watch_totals = false,
+    audit_only = false,    -- true logs player totals and disables all grants
 }

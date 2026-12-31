@@ -30,9 +30,8 @@ config.catch_up_rate = 0.25
 -- uses it. Set to nil to bind nothing.
 config.pause_key = "F11"
 
--- Log every payout, and every player arriving. Off gives one summary line per
--- tick instead of one per player, which matters while a large gap is closing
--- and keeps a stranger's log readable.
+-- Log each payout and player arrival. With this off, requests of 100,000 XP
+-- or more still log the recipient, previous total and target.
 config.verbose = false
 
 -- How often to check. Nothing is measured across ticks, so this is only how
@@ -46,7 +45,7 @@ config.poll_interval_ms = 1000
 -- change the world when they are not.
 -- ---------------------------------------------------------------------------
 
--- Log everybody's total once a tick, whether or not anything is paid.
+-- Log levels, totals and verification status when the readings change.
 --
 -- For watching what the game does rather than what the mod does. Pause sharing
 -- first, or the mod's own payouts are in the readings.

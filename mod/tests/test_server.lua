@@ -118,6 +118,94 @@ test("unready or duplicate IDs cannot set the target or receive XP", function(s,
     assert(#s.grants == 1 and b._exp == 625)
 end)
 
+test("a mount cannot replace a trusted rider or poison the dismount reading", function(s, start, tick)
+    start()
+    world(s)
+    local rider = fake.add_player("Rider", 56000000)
+    local friend = fake.add_player("Friend", 56000000)
+    tick(12)
+    local reads = s.exp_reads
+
+    -- Same controller and player ID, different pawn. XP can go either way.
+    local mount = setmetatable({
+        _mount = true, _exp = 153000000,
+        GetAddress = function() return 0x5000 end,
+    }, { __index = rider })
+    rider._pawn = mount
+    tick(30)
+    mount._exp = 100
+    tick(12)
+    assert(s.exp_reads == reads and #s.grants == 0)
+    assert(table.concat(s.output):find("skipped unverified or non%-player pawn"))
+
+    friend._exp = friend._exp + 400
+    rider._pawn = nil
+    tick(10)
+    assert(#s.grants == 0)
+    tick(1)
+    assert(#s.grants == 1 and s.grants[1].character == rider and s.grants[1].amount == 100)
+    assert(not table.concat(s.output):find("seen before"))
+end)
+
+test("a bad XP and level pair cannot set the target, even after joining", function(s, start, tick)
+    start()
+    world(s)
+    s.level_for_xp = function(xp)
+        if xp >= 147605313 then return 89 end
+        return 81
+    end
+    local a = fake.add_player("A", 56000000, 81)
+    local b = fake.add_player("B", 56000000, 81)
+    tick(12)
+    b._exp = 153000000
+    tick(15)
+    assert(#s.grants == 0 and table.concat(s.output):find("player curve level 89"))
+    b._exp = 56000400
+    tick(11)
+    assert(a._exp == 56000100)
+end)
+
+test("a missing player class blocks reads and grants until it resolves", function(s, start, tick)
+    start()
+    world(s)
+    local cls = s.player_class
+    s.player_class = nil
+    fake.add_player("A", 2000)
+    local b = fake.add_player("B", 1000)
+    tick(12)
+    assert(s.exp_reads == 0 and #s.grants == 0)
+    s.player_class = cls
+    tick(20)
+    assert(b._exp > 1000)
+end)
+
+test("the selected identity and pawn are checked again before paying", function(s, start, tick)
+    start()
+    world(s)
+    local p = fake.add_player("P", 1000)
+    local other = fake.add_player("Other", 1000)
+    tick(12)
+    local players = require("players")
+    local key = assert(players.key(p))
+    assert(not players.grant(other, 100, key))
+    p._pawn = other
+    assert(not players.grant(p, 100, key))
+    assert(#s.grants == 0)
+end)
+
+test("audit reports verified totals and never pays, even after resume", function(s, start, tick)
+    require("config").audit_only = true
+    start()
+    world(s)
+    fake.add_player("A", 2000)
+    local b = fake.add_player("B", 1000)
+    tick(12)
+    require("pool").set_paused(false)
+    tick(20)
+    assert(table.concat(s.output):find("B level=2 xp=1000 verified"))
+    assert(#s.grants == 0 and b._exp == 1000)
+end)
+
 test("a failed payout closes the route until a new map initializes", function(s, start, tick)
     start()
     world(s)

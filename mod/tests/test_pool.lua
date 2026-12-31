@@ -260,7 +260,7 @@ test("a player is not paid on the first tick they are seen", function()
     local pool = load_pool({ catch_up_rate = 1.0 })
     settle(pool)
 
-    local joiner = fake.add_player("Joiner", 0, 1)
+    local joiner = fake.add_player("Joiner", 0)
     wait_out_join(pool)
     assert_equal(joiner._exp, 0, "nothing while their reading might still be a placeholder")
 
@@ -278,7 +278,7 @@ test("a placeholder that outlasts the join wait is not trusted", function()
     local pool = load_pool({ catch_up_rate = 1.0 })
     settle(pool)
 
-    local joiner = fake.add_player("Joiner", 0, 1)
+    local joiner = fake.add_player("Joiner", 0)
     for _ = 1, pool.JOIN_SETTLE_TICKS - 1 do pool.tick() end
     joiner._exp = 3000                 -- the save finishes loading
     wait_out_join(pool)
@@ -297,7 +297,7 @@ test("a player seen for the first time does not set the top either", function()
     local pool = load_pool({ catch_up_rate = 1.0 })
     settle(pool)
 
-    fake.add_player("Joiner", 50000, 20)
+    fake.add_player("Joiner", 50000)
     wait_out_join(pool)
 
     assert_equal(state.players[1]._exp, 1000, "P1 was not pulled up by an unconfirmed reading")
@@ -319,7 +319,7 @@ test("a reading that goes backwards is ignored", function()
     pool.tick()
 
     assert_equal(#state.grants, 0, "nobody was paid on it")
-    assert_equal(said(state, "XP does not go down"), true, "and it said so")
+    assert_equal(said(state, "below the 1000 seen before"), true, "and it said so")
 end)
 
 test("a bad reading is still refused the second time it is read", function()
@@ -350,7 +350,7 @@ test("a refusal that will not go away says what to do about it", function()
     for _ = 1, 6 do pool.tick() end
 
     assert_equal(#state.grants, 0, "still nobody paid")
-    assert_equal(said(state, "restart it"), true, "and the log says how to clear it")
+    assert_equal(said(state, "check the first warning and server XP curve"), true, "next step")
 end)
 
 test("a reading past anything the game can produce is refused", function()
@@ -366,7 +366,7 @@ test("a reading past anything the game can produce is refused", function()
     pool.tick()
 
     assert_equal(state.players[1]._exp, 1000, "nobody chased it")
-    assert_equal(said(state, "past anything the game can produce"), true, "and it said so")
+    assert_equal(said(state, "out-of-range XP"), true, "and it said so")
 end)
 
 test("a payout that cannot be read back does not switch sharing off", function()
@@ -500,17 +500,27 @@ test("nothing is shared if the precise payout does not work", function()
     state.precise_available = false
     local pool = load_pool({ catch_up_rate = 1.0 })
 
-    -- The database scans back off, so giving up takes about a minute and a
-    -- half of the clock rather than a number of ticks.
-    for _ = 1, 30 do
-        pool.tick()
-        fake.advance(10)
-    end
+    settle(pool)
+    pool.tick()
 
     assert_equal(state.players[1]._exp, 0, "nobody was paid")
     assert_equal(state.sphere_calls, 0, "and the leaky call was not reached for")
     assert_equal(said(state, "no safe fallback"), true, "the route failure is reported")
     assert_equal(said(state, "nothing will be shared"), true, "and so is the consequence")
+end)
+
+test("a missing database pauses level checks and recovers on retry", function()
+    local state = fake.reset({ "P1", "P2" })
+    state.players[2]._exp = 1000
+    state.database_available = false
+    local pool = load_pool({ catch_up_rate = 1.0 })
+    settle(pool)
+    assert_equal(#state.grants, 0, "unverified totals cannot lead")
+    assert_equal(said(state, "waiting for player level or XP database"), true, "warning")
+    state.database_available = true
+    fake.advance(5)
+    settle(pool)
+    assert_equal(state.players[1]._exp, 1000, "sharing resumes")
 end)
 
 test("payouts name their recipient instead of using a sphere", function()
@@ -531,9 +541,13 @@ test("reading never touches PalUtility", function()
     local pool = load_pool()
     local players = require("players")
 
-    local reached = false
+    local reached, lookups = false, 0
     local guarded = _G.StaticFindObject
     _G.StaticFindObject = function(path)
+        if path == "/Script/Pal.PalPlayerCharacter" then
+            lookups = lookups + 1
+            return guarded(path)
+        end
         reached = true
         error("StaticFindObject must not be called while reading: " .. tostring(path))
     end
@@ -546,6 +560,7 @@ test("reading never touches PalUtility", function()
 
     _G.StaticFindObject = guarded
     assert_equal(reached, false, "PalUtility was left alone")
+    assert_equal(lookups, 1, "the player class was cached")
 end)
 
 test("players are tracked by identity, not by list position", function()
@@ -563,7 +578,7 @@ test("players are tracked by identity, not by list position", function()
     local got = totals(state)
     assert_equal(got["P1"], 1000, "P1 was still recognised, and paid")
     assert_equal(got["P2"], 1000, "P2")
-    assert_equal(said(state, "XP does not go down"), false,
+    assert_equal(said(state, "seen before"), false,
         "and the reorder was not mistaken for a reading going backwards")
 end)
 
@@ -637,7 +652,7 @@ test("watching still works while sharing is paused", function()
     pool.set_paused(true)
     pool.tick()
 
-    assert_equal(said(state, "P1 42"), true, "totals reported")
+    assert_equal(said(state, "P1 level=1 xp=42"), true, "totals reported")
     assert_equal(#state.grants, 0, "and still paying nobody")
 end)
 
@@ -927,6 +942,7 @@ test("main binds every probe key", function()
     state.keybinds[8]()
     state.keybinds[9]()
     fake.run_delayed()
+    assert_equal(#state.grants, 2, "each probe paid its selected player")
 
     -- Every handler is wrapped so a fault cannot take the game down, which also
     -- means a broken one looks like a working one from in game. F8 once died on

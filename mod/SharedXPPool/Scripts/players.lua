@@ -1,7 +1,7 @@
 -- Finding the connected players, reading their XP, and paying one of them.
 --
--- Enumeration deliberately uses nothing Palworld-specific. The first attempt
--- went through PalUtility -- StaticFindObject on the CDO, then
+-- Start with Unreal's player list, then check Palworld's character type.
+-- The first attempt went through PalUtility -- StaticFindObject on the CDO, then
 -- GetPlayerListDisplayMessages(FindFirstOf("World")) -- and hard-crashed the
 -- game the moment it ran. Two likely reasons, both avoided here:
 -- FindFirstOf("World") can return a UWorld that is not the one being played,
@@ -41,6 +41,8 @@ local game_state = nil
 -- Declared here so a map load can forget it along with the game state.
 local database = nil
 local precise_works = nil
+local player_class = nil
+local skipped = {}
 
 -- Scans that find nothing -- the menu before a world exists, a load screen, a
 -- database not spawned yet -- back off rather than retrying every tick: each
@@ -64,7 +66,7 @@ local function scan_found(b)
     b.failures, b.next_at = 0, 0
 end
 
-local state_scans, database_scans = backoff(), backoff()
+local state_scans, database_scans, class_scans = backoff(), backoff(), backoff()
 
 -- While a map is loading, the world is half torn down or half built; nothing
 -- should be read from it. Set by the LoadMap hook and cleared once the new
@@ -89,6 +91,8 @@ end
 -- them still works through the scan.
 pcall(RegisterLoadMapPreHook, function()
     game_state, database, precise_works = nil, nil, nil
+    player_class, skipped = nil, {}
+    scan_found(class_scans)
     scan_found(state_scans)
     scan_found(database_scans)
     loading_until = os.time() + LOADING_TIMEOUT_S
@@ -176,6 +180,54 @@ local function in_play(pawn)
     return ok and playing
 end
 
+-- A controller and player ID can follow possession onto a mount. Never
+-- inspect that pawn's XP, even if the user ID has been trusted for hours.
+-- Cache only the registered class. Do not retain pawns or player states.
+local function is_player_pawn(pawn)
+    if not valid(pawn) then return false end
+    if not valid(player_class) then
+        if loading() or not may_scan(class_scans) then return false end
+        local ok, cls = pcall(StaticFindObject, "/Script/Pal.PalPlayerCharacter")
+        if not ok or not valid(cls) then
+            scan_failed(class_scans)
+            if class_scans.failures == 1 then
+                print("[SharedXPPool] Missing PalPlayerCharacter class, skipping XP until resolved\n")
+            end
+            return false
+        end
+        player_class = cls
+        scan_found(class_scans)
+    end
+    local ok, yes = pcall(function() return pawn:IsA(player_class) end)
+    return ok and yes == true
+end
+
+local function player_state(character)
+    local ok, state = pcall(function() return character:GetPlayerState() end)
+    if ok and valid(state) then return state end
+    ok, state = pcall(function() return character.PlayerState end)
+    if ok and valid(state) then return state end
+    return nil
+end
+
+local function same_object(a,b)
+    if not valid(a) or not valid(b) then return false end
+    if rawequal(a,b) then return true end
+    local pa, pb = a:GetAddress(), b:GetAddress()
+    return type(pa) == "number" and pa > 0 and pa == pb
+end
+
+-- Both directions must agree, including just before a grant.
+local function verified(pawn, expected)
+    if not in_play(pawn) or not is_player_pawn(pawn) then return false end
+    local ok, matches = pcall(function()
+        local state = player_state(pawn)
+        if expected and not same_object(state,expected) then return false end
+        return state and same_object(state.PawnPrivate,pawn)
+    end)
+    return ok and matches == true
+end
+
 -- Every player currently connected and in play, as pawns.
 -- GameState.PlayerArray to PlayerState.PawnPrivate, as UEHelpers.GetAllPlayers
 -- does, minus its scan. One entry at a time, so a player state being destroyed
@@ -189,15 +241,26 @@ function players.connected()
     local counted, n = pcall(function() return #list end)
     if not counted then return {} end
 
-    local out = {}
+    local out, omitted = {}, {}
     for i = 1, n do
-        local got, pawn = pcall(function()
-            local player_state = list[i]
-            if not valid(player_state) then return nil end
-            return player_state.PawnPrivate
+        local got, owner, pawn = pcall(function()
+            local ps = list[i]
+            if not valid(ps) then return nil end
+            return ps, ps.PawnPrivate
         end)
-        if got and in_play(pawn) then out[#out + 1] = pawn end
+        if got and verified(pawn, owner) then
+            out[#out + 1] = pawn
+        elseif got and in_play(pawn) then
+            local ok, cls = pcall(function() return pawn:GetClass():GetFName():ToString() end)
+            local named, name = pcall(function() return owner.PlayerNamePrivate:ToString() end)
+            local label = string.format("%s (%s)", named and name or "?", ok and cls or "unknown class")
+            omitted[label] = true
+            if not skipped[label] then
+                print("[SharedXPPool] skipped unverified or non-player pawn for " .. label .. "\n")
+            end
+        end
     end
+    skipped = omitted
     return out
 end
 
@@ -270,6 +333,7 @@ end
 -- save stores 73,865 for a level 21 player whose level began at 68,784. That
 -- makes the difference between two readings the amount actually earned.
 function players.exp(character)
+    if not verified(character) then return nil end
     local parameter = individual_parameter(character)
     if not parameter then return nil end
     local ok, value = pcall(function() return parameter:GetExp() end)
@@ -283,14 +347,6 @@ function players.level(character)
     local ok, value = pcall(function() return parameter:GetLevel() end)
     if not ok then return nil end
     return number(value)
-end
-
-local function player_state(character)
-    local ok, state = pcall(function() return character:GetPlayerState() end)
-    if ok and state and state:IsValid() then return state end
-    ok, state = pcall(function() return character.PlayerState end)
-    if ok and state and state:IsValid() then return state end
-    return nil
 end
 
 -- A stable identity. The player's UId survives a reconnect and is not reused,
@@ -378,6 +434,26 @@ local function exp_database()
     return nil
 end
 
+-- Use the server's active player curve, including Beyond 80 if present.
+-- Invalid or out-of-range totals have already been rejected in pool.read.
+-- Reject disagreements BEFORE counting an observation or storing a high.
+function players.level_check(character, total)
+    local level = players.level(character)
+    local db = exp_database()
+    if not db or not level or level < 1 then
+        return false, "waiting for player level or XP database"
+    end
+    local ok, expected = pcall(function()
+        return number(db:CalcLevelFromTotalExp(total, true))
+    end)
+    if not ok or not expected then return false, "could not verify player XP curve" end
+    if expected ~= level then
+        return false, string.format("level %s has %s XP (player curve level %s)",
+            tostring(level), tostring(total), tostring(expected))
+    end
+    return true
+end
+
 -- One of "paid", "unverified", "unavailable" or "failed".
 --
 -- On the first attempt, check the XP actually moved. A call that raises is easy
@@ -416,8 +492,8 @@ local said_unverified = false
 -- broken over one early tick.
 local MISSING_DATABASE_LIMIT = 5
 
-function players.grant(character, amount)
-    if not in_play(character) then return false end
+function players.grant(character, amount, expected_key)
+    if not verified(character) or not expected_key or players.key(character) ~= expected_key then return false end
     if not amount or amount <= 0 then return false end
     if precise_works == false then return false end
 

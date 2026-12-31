@@ -28,7 +28,10 @@ local function make_parameter(player)
             state.exp_reads = state.exp_reads + 1
             return player._exp
         end,
-        GetLevel = function() return player._level end,
+        GetLevel = function()
+            touch("GetLevel")
+            return player._level or state.level_for_xp(player._exp)
+        end,
     }
 end
 
@@ -48,9 +51,12 @@ function fake.reset(player_names)
         -- Set by make_property when a type-specific accessor is used on the
         -- wrong property kind, which in game is a crash rather than an error.
         unsafe_property_access = false,
-        -- Whether the list-based payout can be reached at all, so a test can
-        -- force the radius fallback.
+        -- Tests can break the grant function independently of the XP database.
         precise_available = true,
+        database_available = true,
+        player_class = { IsValid = function() return true end },
+        -- Toy curve. Override it or a pawn's _level for mismatched readings.
+        level_for_xp = function(xp) return math.min(100, 1 + xp // 1000) end,
         -- Whether a payout actually moves the number. Set false to model a
         -- call that succeeds and quietly does nothing -- a recipient the game
         -- will not take past the level cap, or a patched-out function.
@@ -77,10 +83,20 @@ function fake.reset(player_names)
     }
 
     for i, name in ipairs(player_names or {}) do
-        state.players[i] = fake.add_player(name, 0, 1)
+        state.players[i] = fake.add_player(name, 0)
     end
 
     return state
+end
+
+local function player_state(p)
+    return {
+        IsValid = function() return true end,
+        GetAddress = function() return 0x2000 + p._index end,
+        PlayerNamePrivate = { ToString = function() return p._name end },
+        PlayerUId = { A = p._index, B = 0, C = 0, D = 0 },
+        PawnPrivate = p._pawn or p,
+    }
 end
 
 function fake.add_player(name, exp, level)
@@ -89,9 +105,13 @@ function fake.add_player(name, exp, level)
     player = {
         _name = name,
         _exp = exp or 0,
-        _level = level or 1,
+        _level = level,
         _index = index,
         IsValid = function() return true end,
+        IsA = function(self, cls)
+            touch("IsA")
+            return cls == state.player_class and not self._mount
+        end,
         GetAddress = function(self) return 0x1000 + self._index end,
         -- In play: possessed by a controller. Set to nil to model a character
         -- that has died, is being replaced on respawn, or whose player is
@@ -107,13 +127,7 @@ function fake.add_player(name, exp, level)
         GetCharacterParameterComponent = function(self)
             return { GetIndividualParameter = function() return make_parameter(self) end }
         end,
-        GetPlayerState = function(self)
-            return {
-                IsValid = function() return true end,
-                PlayerNamePrivate = { ToString = function() return self._name end },
-                PlayerUId = { A = self._index, B = 0, C = 0, D = 0 },
-            }
-        end,
+        GetPlayerState = player_state,
     }
 
     if state.players[index] ~= player then
@@ -199,8 +213,14 @@ local utility = {
 local exp_database = {
     IsValid = function() return true end,
     GetFullName = function() return "BP_PalExpDatabase_C /Engine/Transient.fake" end,
+    CalcLevelFromTotalExp = function(_, xp, is_player)
+        touch("CalcLevelFromTotalExp")
+        assert(is_player == true)
+        return state.level_for_xp(xp)
+    end,
     AddExpValue_forPlayerParty_Server = function(_, amount, gift_list, _)
         touch("AddExpValue_forPlayerParty_Server")
+        if not state.precise_available then error("party grant unavailable") end
         for _, character in ipairs(gift_list) do
             if state.grants_land then character._exp = character._exp + amount end
             state.grants[#state.grants + 1] = { character = character, amount = amount }
@@ -235,7 +255,7 @@ function fake.game_state()
                 list[1] = setmetatable({}, { __index = function() error("destroyed") end })
             end
             for _, p in ipairs(state.players) do
-                list[#list + 1] = { IsValid = function() return true end, PawnPrivate = p }
+                list[#list + 1] = player_state(p)
             end
             return list
         end,
@@ -320,6 +340,10 @@ function fake.install()
     install_uehelpers()
 
     _G.StaticFindObject = function(path)
+        if path == "/Script/Pal.PalPlayerCharacter" then
+            touch("StaticFindObject")
+            return state.player_class
+        end
         if path == "/Script/Pal.Default__PalUtility" then return utility end
 
         local properties = EXP_FUNCTIONS[path]
@@ -337,7 +361,7 @@ function fake.install()
 
     _G.FindFirstOf = function(class)
         if class == "World" then return { IsValid = function() return true end } end
-        if class == "PalExpDatabase" and state.precise_available then
+        if class == "PalExpDatabase" and state.database_available then
             return exp_database
         end
         return nil
